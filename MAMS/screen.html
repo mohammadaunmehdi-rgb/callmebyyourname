@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Screen Share & HD Video</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        /* ✨ CSS: Studio Dark Mode */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #121212; color: white;
+            margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+        }
+
+        /* --- Login --- */
+        #login-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(18, 18, 18, 0.98); z-index: 200;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+        }
+        .card {
+            background: #2b2b2b; padding: 40px; border-radius: 12px;
+            text-align: center; border: 1px solid #444; width: 300px;
+        }
+        input {
+            padding: 12px; border-radius: 8px; border: 1px solid #555;
+            background: #1e1e1e; color: white; font-size: 16px; text-align: center;
+            width: 100%; margin-bottom: 15px; outline: none; box-sizing: border-box;
+        }
+        .primary-btn {
+            padding: 12px; width: 100%; border-radius: 8px; border: none;
+            background-color: #0288d1; color: white; font-weight: bold; cursor: pointer; font-size: 16px;
+        }
+        .primary-btn:hover { background-color: #039be5; }
+
+        /* --- Incoming Call Alert --- */
+        #incoming-modal {
+            display: none; position: absolute; top: 20%; left: 50%;
+            transform: translateX(-50%); background: #2e7d32; padding: 20px;
+            border-radius: 10px; box-shadow: 0 0 20px black; z-index: 300; text-align: center;
+            width: 300px; border: 2px solid #4caf50; animation: bounce 0.5s;
+        }
+        @keyframes bounce { 0% {top: 10%; opacity: 0;} 100% {top: 20%; opacity: 1;} }
+
+        /* --- Connect Menu --- */
+        #connect-modal {
+            display: none; position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%); background: #2b2b2b;
+            padding: 30px; border-radius: 12px; box-shadow: 0 0 50px black;
+            z-index: 100; width: 320px; text-align: center; border: 1px solid #444;
+        }
+        .id-text {
+            background: #1e1e1e; padding: 10px; border-radius: 8px;
+            font-family: monospace; color: #03a9f4; margin: 10px 0;
+            user-select: all; border: 1px dashed #555; word-break: break-all;
+        }
+
+        /* --- Video Area --- */
+        #main-room { display: none; flex: 1; position: relative; flex-direction: column; }
+        
+        #video-grid {
+            flex: 1; display: flex; justify-content: center; align-items: center;
+            gap: 20px; padding: 20px; flex-wrap: wrap;
+        }
+        .video-wrapper {
+            position: relative; width: 100%; max-width: 800px; 
+            aspect-ratio: 16/9; background: black; border-radius: 8px;
+            overflow: hidden; border: 1px solid #333;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .video-wrapper.split { max-width: 48%; }
+        
+        video { width: 100%; height: 100%; object-fit: cover; }
+        #local-video { transform: scaleX(-1); } /* Mirror local cam */
+        #local-video.screen-share { transform: scaleX(1); } /* Don't mirror text on screen share */
+
+        /* Force Play Overlay */
+        .play-overlay {
+            position: absolute; top:0; left:0; width:100%; height:100%;
+            background: rgba(0,0,0,0.7); display: none;
+            justify-content: center; align-items: center; cursor: pointer;
+            color: white; font-weight: bold; font-size: 20px; z-index: 10;
+        }
+
+        /* Logs */
+        #log-box {
+            position: absolute; bottom: 90px; left: 20px;
+            width: 300px; max-height: 150px; overflow-y: auto;
+            background: rgba(0,0,0,0.8); color: #00e676;
+            font-family: monospace; font-size: 11px; padding: 8px;
+            border-left: 3px solid #00e676; pointer-events: none;
+        }
+
+        /* Toolbar */
+        #toolbar {
+            height: 80px; background: #121212; display: flex;
+            justify-content: center; align-items: center; gap: 15px; border-top: 1px solid #333;
+        }
+        .btn { width: 50px; height: 50px; border-radius: 50%; border: none; background: #333; color: white; font-size: 20px; cursor: pointer; }
+        .btn:hover { background: #555; }
+        .btn-green { background: #0288d1; width: auto; padding: 0 20px; font-weight: bold; border-radius: 25px; }
+        .btn-active { background: #ff9800 !important; color: black; } /* Orange for Screen Share */
+        .btn-off { background: #c62828 !important; }
+    </style>
+</head>
+<body>
+
+    <div id="login-overlay">
+        <div class="card">
+            <h2>🖥️ Screen & Video</h2>
+            <input type="text" id="name-input" placeholder="Enter Name" />
+            <button class="primary-btn" onclick="enterRoom()">Enter Room</button>
+        </div>
+    </div>
+
+    <div id="incoming-modal">
+        <h3>📞 Incoming Call!</h3>
+        <p>Click below to join</p>
+        <button class="primary-btn" style="background:#2e7d32;" onclick="answerCall()">✅ ANSWER</button>
+    </div>
+
+    <div id="connect-modal">
+        <div style="text-align:right; cursor:pointer;" onclick="toggleMenu()">✕</div>
+        <h3>🔗 Connection</h3>
+        <p style="font-size:12px; color:#aaa;">Your ID:</p>
+        <div id="my-id" class="id-text">...</div>
+        <input type="text" id="friend-id" placeholder="Friend's ID" />
+        <button class="primary-btn" onclick="makeCall()">CALL 📞</button>
+    </div>
+
+    <div id="main-room">
+        <div id="video-grid">
+            <div class="video-wrapper" id="local-wrap">
+                <video id="local-video" autoplay playsinline muted></video>
+                <div style="position:absolute; bottom:10px; left:10px; background:rgba(0,0,0,0.5); padding:5px;">Me</div>
+            </div>
+            <div class="video-wrapper" id="remote-wrap" style="display:none;">
+                <div class="play-overlay" id="force-play-btn" onclick="forcePlay()">▶️ CLICK TO PLAY VIDEO</div>
+                <video id="remote-video" autoplay playsinline></video>
+                <div style="position:absolute; bottom:10px; left:10px; background:rgba(0,0,0,0.5); padding:5px;">Friend</div>
+            </div>
+        </div>
+
+        <div id="log-box">Logs:<br></div>
+
+        <div id="toolbar">
+            <button class="btn" onclick="toggleMic()" id="mic-btn">🎤</button>
+            <button class="btn" onclick="toggleCam()" id="cam-btn">📷</button>
+            <button class="btn" onclick="toggleShare()" id="share-btn" title="Share Screen">🖥️</button>
+            <button class="btn btn-green" onclick="toggleMenu()">🔗 Connect</button>
+            <button class="btn btn-off" onclick="location.reload()">🚪</button>
+        </div>
+    </div>
+
+    <script>
+        // 🧠 LOGIC: SCREEN SHARE + HD VIDEO
+        
+        let localStream;
+        let screenStream;
+        let peer;
+        let currentCall;
+        let pendingCall;
+        let myName = "User";
+        let isSharing = false;
+
+        function log(msg) {
+            const box = document.getElementById('log-box');
+            box.innerHTML += `> ${msg}<br>`;
+            box.scrollTop = box.scrollHeight;
+        }
+
+        async function enterRoom() {
+            const name = document.getElementById('name-input').value;
+            if(!name) return alert("Name required");
+            myName = name;
+
+            document.getElementById('login-overlay').style.display = 'none';
+            document.getElementById('main-room').style.display = 'flex';
+
+            try {
+                // 1. Get HD Video & Mic
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+                    audio: { echoCancellation: false, noiseSuppression: false } // Raw Audio
+                });
+                document.getElementById('local-video').srcObject = localStream;
+                log("✅ Camera Active (HD)");
+                
+                initPeer();
+            } catch(e) {
+                log("❌ Media Error: " + e);
+                alert("Camera blocked! Check permissions.");
+            }
+        }
+
+        function initPeer() {
+            log("📡 Connecting to server...");
+            peer = new Peer({ config: { 'iceServers': [ { urls: 'stun:stun.l.google.com:19302' } ] } });
+
+            peer.on('open', (id) => {
+                log("✅ ID Ready: " + id);
+                document.getElementById('my-id').innerText = id;
+            });
+
+            peer.on('call', (call) => {
+                log("📞 Receiving Call...");
+                pendingCall = call;
+                document.getElementById('incoming-modal').style.display = 'block';
+            });
+
+            peer.on('error', (e) => log("❌ Peer Error: " + e.type));
+        }
+
+        function answerCall() {
+            if(!pendingCall) return;
+            document.getElementById('incoming-modal').style.display = 'none';
+            log("✅ Answering...");
+            
+            // IMPORTANT: If I am currently sharing screen, send that. Otherwise send webcam.
+            const streamToSend = isSharing ? screenStream : localStream;
+            pendingCall.answer(streamToSend); 
+            handleCall(pendingCall);
+        }
+
+        function makeCall() {
+            const id = document.getElementById('friend-id').value;
+            if(!id) return log("Enter ID first");
+            
+            log("⏳ Calling...");
+            const streamToSend = isSharing ? screenStream : localStream;
+            const call = peer.call(id, streamToSend);
+            handleCall(call);
+            toggleMenu();
+        }
+
+        function handleCall(call) {
+            currentCall = call;
+            
+            call.on('stream', (remoteStream) => {
+                log("🎥 Remote Stream Received");
+                const remoteVid = document.getElementById('remote-video');
+                remoteVid.srcObject = remoteStream;
+                
+                // UI Updates
+                document.getElementById('remote-wrap').style.display = 'block';
+                document.getElementById('local-wrap').classList.add('split');
+                document.getElementById('remote-wrap').classList.add('split');
+
+                const playPromise = remoteVid.play();
+                if (playPromise !== undefined) {
+                    playPromise.catch(() => {
+                        log("⚠️ Auto-play blocked. Click video.");
+                        document.getElementById('force-play-btn').style.display = 'flex';
+                    });
+                }
+            });
+
+            call.on('close', () => {
+                log("❌ Call Ended");
+                location.reload();
+            });
+        }
+
+        // --- 🖥️ SCREEN SHARING LOGIC ---
+        async function toggleShare() {
+            if (!isSharing) {
+                // START SHARE
+                try {
+                    // Ask browser for screen + System Audio
+                    screenStream = await navigator.mediaDevices.getDisplayMedia({ 
+                        video: true,
+                        audio: true // Request System Audio!
+                    });
+
+                    const screenTrack = screenStream.getVideoTracks()[0];
+                    
+                    // Show on my local video
+                    const localVid = document.getElementById('local-video');
+                    localVid.srcObject = screenStream;
+                    localVid.classList.add('screen-share'); // Remove mirroring
+
+                    // If connected, replace the track being sent to friend
+                    if (currentCall) {
+                        const sender = currentCall.peerConnection.getSenders().find(s => s.track.kind === 'video');
+                        if (sender) sender.replaceTrack(screenTrack);
+                    }
+
+                    document.getElementById('share-btn').classList.add('btn-active');
+                    isSharing = true;
+                    log("🖥️ Screen Sharing Started");
+
+                    // Handle "Stop Sharing" via browser UI
+                    screenTrack.onended = () => stopShare();
+
+                } catch (err) {
+                    log("❌ Share Cancelled: " + err);
+                }
+            } else {
+                // STOP SHARE
+                stopShare();
+            }
+        }
+
+        function stopShare() {
+            if (!isSharing) return;
+
+            // Stop the screen tracks
+            screenStream.getTracks().forEach(track => track.stop());
+
+            // Switch back to Webcam
+            const webcamTrack = localStream.getVideoTracks()[0];
+            const localVid = document.getElementById('local-video');
+            localVid.srcObject = localStream;
+            localVid.classList.remove('screen-share'); // Restore mirroring
+
+            // Send webcam track to friend
+            if (currentCall) {
+                const sender = currentCall.peerConnection.getSenders().find(s => s.track.kind === 'video');
+                if (sender) sender.replaceTrack(webcamTrack);
+            }
+
+            document.getElementById('share-btn').classList.remove('btn-active');
+            isSharing = false;
+            log("📷 Switched back to Webcam");
+        }
+
+        // --- UTILS ---
+        function forcePlay() {
+            document.getElementById('remote-video').play();
+            document.getElementById('force-play-btn').style.display = 'none';
+        }
+
+        function toggleMenu() {
+            const m = document.getElementById('connect-modal');
+            m.style.display = (m.style.display === 'block') ? 'none' : 'block';
+        }
+
+        function toggleMic() {
+            localStream.getAudioTracks()[0].enabled = !localStream.getAudioTracks()[0].enabled;
+            document.getElementById('mic-btn').classList.toggle('btn-off');
+        }
+        function toggleCam() {
+            localStream.getVideoTracks()[0].enabled = !localStream.getVideoTracks()[0].enabled;
+            document.getElementById('cam-btn').classList.toggle('btn-off');
+        }
+    </script>
+</body>
+</html>
